@@ -73,8 +73,13 @@ func EventingWorkNats() error {
 
 	database := db.NewDB(cfg.DBConfig)
 
+	if err := cfg.TagsConfig.Validate(); err != nil {
+		return err
+	}
+	log.Info("Work search tags source", zap.String("tags_source", cfg.TagsConfig.Source))
+
 	workProcessor := work_processor.NewWorkProcessor[*epNats.Message](
-		work_processor.Options{NoErrorOnDelete: true},
+		work_processor.Options{NoErrorOnDelete: true, TagsSource: cfg.TagsConfig.Source},
 		database,
 		natsProducer(ctx, producerDriver, cfg.NatsConfig.ProducerSubject),
 		natsProducer(ctx, producerDriver, cfg.NatsConfig.AlgoliaWorkSubject),

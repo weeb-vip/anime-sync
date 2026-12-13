@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/ThatCatDev/ep/v2/event"
+	"github.com/weeb-vip/anime-sync/config"
 	"github.com/weeb-vip/anime-sync/internal/db"
+	"github.com/weeb-vip/anime-sync/internal/db/repositories/search_tags"
 	"github.com/weeb-vip/anime-sync/internal/db/repositories/work"
 	"github.com/weeb-vip/anime-sync/internal/logger"
 	"go.uber.org/zap"
@@ -14,6 +16,10 @@ import (
 
 type Options struct {
 	NoErrorOnDelete bool
+	// TagsSource is config.TagsSourceGenres or config.TagsSourceMediaTag.
+	// With media_tag the record published for search carries the work's
+	// normalised tags; otherwise it is the bare row, as it always was.
+	TagsSource string
 }
 
 // Generic over the driver message for the same reason the other processors are:
@@ -35,18 +41,21 @@ type WorkProcessor[DM any] interface {
 }
 
 type WorkProcessorImpl[DM any] struct {
-	Repository      work.WorkRepositoryImpl
-	Options         Options
-	ImageProducer   func(ctx context.Context, value []byte) error
-	AlgoliaProducer func(ctx context.Context, value []byte) error
+	Repository work.WorkRepositoryImpl
+	// Read only with TagsSource media_tag.
+	SearchTagRepository search_tags.SearchTagRepositoryImpl
+	Options             Options
+	ImageProducer       func(ctx context.Context, value []byte) error
+	AlgoliaProducer     func(ctx context.Context, value []byte) error
 }
 
 func NewWorkProcessor[DM any](opt Options, database *db.DB, imageProducer func(ctx context.Context, value []byte) error, algoliaProducer func(ctx context.Context, value []byte) error) WorkProcessor[DM] {
 	return &WorkProcessorImpl[DM]{
-		Repository:      work.NewWorkRepository(database),
-		Options:         opt,
-		ImageProducer:   imageProducer,
-		AlgoliaProducer: algoliaProducer,
+		Repository:          work.NewWorkRepository(database),
+		SearchTagRepository: search_tags.NewSearchTagRepository(database),
+		Options:             opt,
+		ImageProducer:       imageProducer,
+		AlgoliaProducer:     algoliaProducer,
 	}
 }
 
@@ -66,15 +75,38 @@ func (p *WorkProcessorImpl[DM]) publishSearch(ctx context.Context, action Action
 		return nil
 	}
 
-	encoded, err := json.Marshal(&ProducerPayload{
-		Action: action,
-		Data:   &data,
-	})
+	encoded, err := p.searchPayload(action, data)
 	if err != nil {
 		return err
 	}
 
 	return p.AlgoliaProducer(ctx, encoded)
+}
+
+// searchPayload is the bare row unless tags come from media_tag, when it is
+// the row plus the work's search tags as this store holds them now. A delete
+// needs none: the record is leaving the index.
+func (p *WorkProcessorImpl[DM]) searchPayload(action Action, data Schema) ([]byte, error) {
+	if p.Options.TagsSource != config.TagsSourceMediaTag || action == DeleteAction {
+		return json.Marshal(&ProducerPayload{Action: action, Data: &data})
+	}
+
+	t, err := p.SearchTagRepository.ForWork(data.ID)
+	if err != nil {
+		return nil, err
+	}
+	tags, slugs := []string(t.Names), []string(t.Slugs)
+	if tags == nil {
+		tags = []string{}
+	}
+	if slugs == nil {
+		slugs = []string{}
+	}
+
+	return json.Marshal(&SearchProducerPayload{
+		Action: action,
+		Data:   &SearchSchema{Schema: &data, Tags: &tags, TagSlugs: &slugs},
+	})
 }
 
 // publishCover asks image-sync to fetch this work's cover onto the CDN.

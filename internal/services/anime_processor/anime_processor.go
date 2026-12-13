@@ -12,6 +12,7 @@ import (
 	"github.com/weeb-vip/anime-sync/internal/db"
 	"github.com/weeb-vip/anime-sync/internal/db/repositories/anime"
 	"github.com/weeb-vip/anime-sync/internal/db/repositories/anime_tag"
+	"github.com/weeb-vip/anime-sync/internal/db/repositories/search_tags"
 	"github.com/weeb-vip/anime-sync/internal/db/repositories/tag"
 	"github.com/weeb-vip/anime-sync/internal/logger"
 	"go.uber.org/zap"
@@ -42,19 +43,23 @@ type AnimeProcessorImpl[DM any] struct {
 	Repository         anime.AnimeRepositoryImpl
 	TagRepository      tag.TagRepositoryImpl
 	AnimeTagRepository anime_tag.AnimeTagRepositoryImpl
-	Options            Options
-	AlgoliaProducer    func(ctx context.Context, value []byte) error
-	Producer           func(ctx context.Context, value []byte) error
+	// Read only with TagsSource media_tag, to put the anime's normalised tags
+	// on the record it publishes for search.
+	SearchTagRepository search_tags.SearchTagRepositoryImpl
+	Options             Options
+	AlgoliaProducer     func(ctx context.Context, value []byte) error
+	Producer            func(ctx context.Context, value []byte) error
 }
 
 func NewAnimeProcessor[DM any](opt Options, db *db.DB, algoliaProducer func(ctx context.Context, value []byte) error, producer func(ctx context.Context, value []byte) error) AnimeProcessor[DM] {
 	return &AnimeProcessorImpl[DM]{
-		Repository:         anime.NewAnimeRepository(db),
-		TagRepository:      tag.NewTagRepository(db),
-		AnimeTagRepository: anime_tag.NewAnimeTagRepository(db),
-		Options:            opt,
-		AlgoliaProducer:    algoliaProducer,
-		Producer:           producer,
+		Repository:          anime.NewAnimeRepository(db),
+		TagRepository:       tag.NewTagRepository(db),
+		AnimeTagRepository:  anime_tag.NewAnimeTagRepository(db),
+		SearchTagRepository: search_tags.NewSearchTagRepository(db),
+		Options:             opt,
+		AlgoliaProducer:     algoliaProducer,
+		Producer:            producer,
 	}
 }
 
@@ -103,10 +108,7 @@ func (p *AnimeProcessorImpl[DM]) processPayload(ctx context.Context, data event.
 			log.Warn("Failed to sync tags", zap.Error(err))
 		}
 
-		jsonAnime, err := json.Marshal(ProducerPayload{
-			Action: CreateAction,
-			Data:   payload.After,
-		})
+		jsonAnime, err := p.searchPayload(CreateAction, payload.After)
 		if err != nil {
 			log.Error("Error marshalling payload", zap.Error(err))
 			return data, err
@@ -242,10 +244,7 @@ func (p *AnimeProcessorImpl[DM]) processPayload(ctx context.Context, data event.
 		}
 
 		// convert new anime to json
-		jsonAnime, err := json.Marshal(ProducerPayload{
-			Action: CreateAction,
-			Data:   payload.After,
-		})
+		jsonAnime, err := p.searchPayload(CreateAction, payload.After)
 		if err != nil {
 			return data, err
 		}
@@ -299,6 +298,37 @@ func (p *AnimeProcessorImpl[DM]) processPayload(ctx context.Context, data event.
 	}
 
 	return data, nil
+}
+
+// searchPayload encodes the record published to the search subject.
+//
+// With tags from genres it is exactly what it always was: the row, which
+// algolia-sync turns genres into tags from. With tags from media_tag it is the
+// row plus the anime's normalised tags, read from this store after this
+// event's own tag write -- so the document never goes out with genres-derived
+// tags once the switch is made, and carries every media_tag link synced so
+// far. Links that arrive later publish their own tags update.
+func (p *AnimeProcessorImpl[DM]) searchPayload(action Action, after *Schema) ([]byte, error) {
+	if p.Options.TagsSource != config.TagsSourceMediaTag {
+		return json.Marshal(ProducerPayload{Action: action, Data: after})
+	}
+
+	t, err := p.SearchTagRepository.ForAnime(after.ID)
+	if err != nil {
+		return nil, err
+	}
+	tags, slugs := []string(t.Names), []string(t.Slugs)
+	if tags == nil {
+		tags = []string{}
+	}
+	if slugs == nil {
+		slugs = []string{}
+	}
+
+	return json.Marshal(SearchProducerPayload{
+		Action: action,
+		Data:   &SearchSchema{Schema: after, Tags: &tags, TagSlugs: &slugs},
+	})
 }
 
 func (p *AnimeProcessorImpl[DM]) ParseToEntity(ctx context.Context, data Schema) (*anime.Anime, error) {
