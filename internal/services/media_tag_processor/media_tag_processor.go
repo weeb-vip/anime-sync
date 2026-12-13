@@ -13,6 +13,7 @@ import (
 	"github.com/weeb-vip/anime-sync/internal/db/repositories/tag"
 	"github.com/weeb-vip/anime-sync/internal/db/repositories/work_tag"
 	"github.com/weeb-vip/anime-sync/internal/logger"
+	"github.com/weeb-vip/anime-sync/internal/services/search_tag_service"
 	"go.uber.org/zap"
 )
 
@@ -35,13 +36,39 @@ type MediaTagProcessorImpl[DM any] struct {
 	Tags      tag.TagRepositoryImpl
 	AnimeTags anime_tag.AnimeTagRepositoryImpl
 	WorkTags  work_tag.WorkTagRepositoryImpl
+	// SearchTags republishes the title's search tags after each change. Nil
+	// while tags come from genres: the index's anime tags are genre names
+	// then, and a media_tag list would overwrite them.
+	SearchTags search_tag_service.SearchTagService
 }
 
-func NewMediaTagProcessor[DM any](database *db.DB) MediaTagProcessor[DM] {
+func NewMediaTagProcessor[DM any](database *db.DB, searchTags search_tag_service.SearchTagService) MediaTagProcessor[DM] {
 	return &MediaTagProcessorImpl[DM]{
-		Tags:      tag.NewTagRepository(database),
-		AnimeTags: anime_tag.NewAnimeTagRepository(database),
-		WorkTags:  work_tag.NewWorkTagRepository(database),
+		Tags:       tag.NewTagRepository(database),
+		AnimeTags:  anime_tag.NewAnimeTagRepository(database),
+		WorkTags:   work_tag.NewWorkTagRepository(database),
+		SearchTags: searchTags,
+	}
+}
+
+// refreshSearch publishes the title's search tags as they now stand.
+//
+// After the write and read back from this store, rather than worked out from
+// the event: the event is one link, the index needs the whole list. A publish
+// failure fails the event, which the retry middleware replays -- the write is
+// an idempotent upsert or delete, so replaying it is harmless.
+func (p *MediaTagProcessorImpl[DM]) refreshSearch(ctx context.Context, kind, mediaID string) error {
+	if p.SearchTags == nil {
+		return nil
+	}
+
+	switch kind {
+	case MediaKindAnime:
+		return p.SearchTags.RefreshAnime(ctx, mediaID)
+	case MediaKindWork:
+		return p.SearchTags.RefreshWork(ctx, mediaID)
+	default:
+		return nil
 	}
 }
 
@@ -77,6 +104,10 @@ func (p *MediaTagProcessorImpl[DM]) Process(ctx context.Context, data event.Even
 			log.Error("Error upserting media_tag", zap.String("media_kind", after.MediaKind), zap.String("media_id", after.MediaID), zap.Int64("tag_id", after.TagID), zap.Error(err))
 			return data, err
 		}
+		if err := p.refreshSearch(ctx, after.MediaKind, after.MediaID); err != nil {
+			log.Error("Error publishing search tags", zap.String("media_kind", after.MediaKind), zap.String("media_id", after.MediaID), zap.Error(err))
+			return data, err
+		}
 
 	case payload.Before != nil:
 		before := *payload.Before
@@ -88,6 +119,15 @@ func (p *MediaTagProcessorImpl[DM]) Process(ctx context.Context, data event.Even
 			// The tag itself is gone -- deleting a tag cascades to its links,
 			// and the tag consumer removes them along with it -- or it never
 			// arrived. Either way there is no link left to delete.
+			//
+			// The search index still has to hear about it: when the tag
+			// consumer removed the links it did not republish anything, and
+			// this cascaded delete is the one event per title that says the
+			// title lost a tag.
+			if err := p.refreshSearch(ctx, before.MediaKind, before.MediaID); err != nil {
+				log.Error("Error publishing search tags", zap.String("media_kind", before.MediaKind), zap.String("media_id", before.MediaID), zap.Error(err))
+				return data, err
+			}
 			return data, nil
 		}
 
@@ -102,6 +142,10 @@ func (p *MediaTagProcessorImpl[DM]) Process(ctx context.Context, data event.Even
 		}
 		if err != nil {
 			log.Error("Error deleting media_tag", zap.String("media_kind", before.MediaKind), zap.String("media_id", before.MediaID), zap.Int64("tag_id", before.TagID), zap.Error(err))
+			return data, err
+		}
+		if err := p.refreshSearch(ctx, before.MediaKind, before.MediaID); err != nil {
+			log.Error("Error publishing search tags", zap.String("media_kind", before.MediaKind), zap.String("media_id", before.MediaID), zap.Error(err))
 			return data, err
 		}
 

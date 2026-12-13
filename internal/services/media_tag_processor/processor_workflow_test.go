@@ -46,8 +46,8 @@ func TestTagAndMediaTagWorkflow(t *testing.T) {
 	defer cleanup()
 
 	ctx := logger.WithCtx(context.Background(), zap.NewNop())
-	tags := tag_processor.NewTagProcessor[*epNats.Message](database)
-	links := media_tag_processor.NewMediaTagProcessor[*epNats.Message](database)
+	tags := tag_processor.NewTagProcessor[*epNats.Message](database, nil)
+	links := media_tag_processor.NewMediaTagProcessor[*epNats.Message](database, nil)
 
 	tagEvent := func(p tag_processor.Payload) error {
 		_, err := tags.Process(ctx, event.Event[*epNats.Message, tag_processor.Payload]{Payload: p})

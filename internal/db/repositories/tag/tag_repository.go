@@ -17,6 +17,8 @@ type TagRepositoryImpl interface {
 	UpsertFromWriteSide(t WriteSideTag) (*Tag, error)
 	DeleteByWriteSideID(writeSideID int64) error
 	FindIDByWriteSideID(writeSideID int64) (int64, bool, error)
+	// FindByWriteSideID is the synced row for the scraper's tag, or nil.
+	FindByWriteSideID(writeSideID int64) (*Tag, error)
 }
 
 type TagRepository struct {
@@ -68,6 +70,18 @@ func (r *TagRepository) FindIDByWriteSideID(writeSideID int64) (int64, bool, err
 	}
 
 	return ids[0], true, nil
+}
+
+func (r *TagRepository) FindByWriteSideID(writeSideID int64) (*Tag, error) {
+	var rows []Tag
+	if err := r.db.DB.Where("write_side_id = ?", writeSideID).Limit(1).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+
+	return &rows[0], nil
 }
 
 // UpsertFromWriteSide writes a scraper tag into tags and returns the row.

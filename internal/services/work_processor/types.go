@@ -70,6 +70,22 @@ type ProducerPayload struct {
 	Data   *Schema `json:"data"`
 }
 
+// SearchProducerPayload is ProducerPayload with the work's normalised tags,
+// published instead of it once tags come from media_tag. Its own type so the
+// record without tags stays byte-for-byte what it was.
+type SearchProducerPayload struct {
+	Action Action        `json:"action"`
+	Data   *SearchSchema `json:"data"`
+}
+
+// SearchSchema is the row with its search tags alongside; empty lists mean the
+// work has none.
+type SearchSchema struct {
+	*Schema
+	Tags     *[]string `json:"tags"`
+	TagSlugs *[]string `json:"tag_slugs"`
+}
+
 type Payload struct {
 	Before *Schema `json:"before"`
 	After  *Schema `json:"after"`

@@ -84,6 +84,24 @@ type ProducerPayload struct {
 	Data   *Schema `json:"data"`
 }
 
+// SearchProducerPayload is ProducerPayload with the anime's normalised tags,
+// published instead of it once tags come from media_tag. A separate type
+// rather than optional fields on ProducerPayload so the genres-mode record
+// stays byte-for-byte what it was.
+type SearchProducerPayload struct {
+	Action string        `json:"action"`
+	Data   *SearchSchema `json:"data"`
+}
+
+// SearchSchema is the row with its search tags alongside. algolia-sync indexes
+// tags and tag_slugs in place of genres whenever they are present -- empty
+// lists included, which mean the anime has no tags.
+type SearchSchema struct {
+	*Schema
+	Tags     *[]string `json:"tags"`
+	TagSlugs *[]string `json:"tag_slugs"`
+}
+
 type ImageSchema struct {
 	// ID is what image-sync keys the object by. Name is still sent so a
 	// consumer that has not picked up the id yet keeps working.
