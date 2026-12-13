@@ -1,6 +1,8 @@
 package config
 
 import (
+	"fmt"
+
 	"github.com/jinzhu/configor"
 )
 
@@ -9,6 +11,39 @@ type Config struct {
 	DBConfig    DBConfig
 	KafkaConfig KafkaConfig
 	NatsConfig  NatsConfig
+	TagsConfig  TagsConfig
+}
+
+// Where an anime's tags (anime_tags) come from.
+const (
+	// TagsSourceGenres derives them from anime.genres, MyAnimeList's genre
+	// names, on every anime event. What this service has always done.
+	TagsSourceGenres = "genres"
+	// TagsSourceMediaTag leaves them to the scraper's normalised media_tag
+	// table, synced by serve-media-tag-nats. The anime consumer then stops
+	// writing tags and removes the genres-derived links it wrote before.
+	TagsSourceMediaTag = "media_tag"
+)
+
+// TagsConfig switches anime tags from anime.genres to media_tag.
+//
+// The media_tag consumer runs either way: it is the only writer of work_tags,
+// and the links it writes to anime_tags carry their sources, which the genres
+// path leaves alone. So media_tag can be backfilled while genres stays in
+// charge, and the switch made once it has caught up.
+type TagsConfig struct {
+	Source string `default:"genres" env:"TAGS_SOURCE"`
+}
+
+// Validate refuses anything but the two known sources. A typo should stop the
+// consumer at start-up, not quietly fall back to one of them.
+func (c TagsConfig) Validate() error {
+	switch c.Source {
+	case TagsSourceGenres, TagsSourceMediaTag:
+		return nil
+	default:
+		return fmt.Errorf("TAGS_SOURCE must be %q or %q, got %q", TagsSourceGenres, TagsSourceMediaTag, c.Source)
+	}
 }
 
 type AppConfig struct {

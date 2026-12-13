@@ -20,7 +20,7 @@ func setupTestDB(t *testing.T) *db.DB {
 		User:     "weeb",
 		Password: "mysecretpassword",
 		DataBase: "weeb",
-		SSLMode:  "false",
+		SSLMode:  "disable",
 	}
 
 	database := db.NewDB(*cfg)
