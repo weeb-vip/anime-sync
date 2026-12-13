@@ -1,13 +1,5 @@
 package anime_season_processor
 
-type Action = string
-
-const (
-	CreateAction Action = "create"
-	UpdateAction Action = "update"
-	DeleteAction Action = "delete"
-)
-
 type Schema struct {
 	ID           string  `json:"id"`
 	Season       string  `json:"season"`
@@ -38,9 +30,4 @@ type Payload struct {
 	Before *Schema `json:"before"`
 	After  *Schema `json:"after"`
 	Source Source  `json:"source"`
-}
-
-type ProducerPayload struct {
-	Action string  `json:"action"`
-	Data   *Schema `json:"data"`
 }

@@ -2,7 +2,6 @@ package anime_season_processor
 
 import (
 	"context"
-	"encoding/json"
 	"github.com/ThatCatDev/ep/v2/event"
 	"github.com/weeb-vip/anime-sync/internal/db"
 	"github.com/weeb-vip/anime-sync/internal/db/repositories/anime_season"
@@ -24,21 +23,27 @@ type Options struct {
 // Producers take the encoded value rather than a driver message for the same
 // reason: every call site only ever set Value, so building the transport's
 // message belongs in the handler that knows which transport it is.
+//
+// There is deliberately no search producer here. This used to publish every
+// season row onto the algolia-sync subject, which is the anime search feed:
+// algolia-sync read the row as if it were an anime, keyed it by the season's
+// own id, and indexed a record with no title, slug or type into the anime
+// index. Nothing reads season data from search -- /season pages come from
+// GraphQL -- so the rows were pure junk, removed again only by the nightly
+// reconcile (101 of them on 2026-12-13, every one an anime_seasons id).
 type AnimeSeasonProcessor[DM any] interface {
 	Process(ctx context.Context, data event.Event[DM, Payload]) (event.Event[DM, Payload], error)
 }
 
 type AnimeSeasonProcessorImpl[DM any] struct {
-	Repository      anime_season.AnimeSeasonRepositoryImpl
-	Options         Options
-	AlgoliaProducer func(ctx context.Context, value []byte) error
+	Repository anime_season.AnimeSeasonRepositoryImpl
+	Options    Options
 }
 
-func NewAnimeSeasonProcessor[DM any](opt Options, db *db.DB, algoliaProducer func(ctx context.Context, value []byte) error) AnimeSeasonProcessor[DM] {
+func NewAnimeSeasonProcessor[DM any](opt Options, db *db.DB) AnimeSeasonProcessor[DM] {
 	return &AnimeSeasonProcessorImpl[DM]{
-		Repository:      anime_season.NewAnimeSeasonRepository(db),
-		Options:         opt,
-		AlgoliaProducer: algoliaProducer,
+		Repository: anime_season.NewAnimeSeasonRepository(db),
+		Options:    opt,
 	}
 }
 
@@ -57,21 +62,6 @@ func (p *AnimeSeasonProcessorImpl[DM]) Process(ctx context.Context, data event.E
 		}
 		err = p.Repository.Upsert(newAnimeSeason)
 		if err != nil {
-			return data, err
-		}
-
-		jsonAnimeSeason, err := json.Marshal(ProducerPayload{
-			Action: CreateAction,
-			Data:   payload.After,
-		})
-		if err != nil {
-			log.Error("Error marshalling payload", zap.Error(err))
-			return data, err
-		}
-
-		err = p.AlgoliaProducer(ctx, jsonAnimeSeason)
-		if err != nil {
-			log.Error("Error sending message to algolia producer", zap.Error(err))
 			return data, err
 		}
 	}
@@ -103,19 +93,6 @@ func (p *AnimeSeasonProcessorImpl[DM]) Process(ctx context.Context, data event.E
 		}
 
 		err = p.Repository.Upsert(newAnimeSeason)
-		if err != nil {
-			return data, err
-		}
-
-		jsonAnimeSeason, err := json.Marshal(ProducerPayload{
-			Action: UpdateAction,
-			Data:   payload.After,
-		})
-		if err != nil {
-			return data, err
-		}
-
-		err = p.AlgoliaProducer(ctx, jsonAnimeSeason)
 		if err != nil {
 			return data, err
 		}
