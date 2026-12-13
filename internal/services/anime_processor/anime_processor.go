@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ThatCatDev/ep/v2/event"
+	"github.com/weeb-vip/anime-sync/config"
 	"github.com/weeb-vip/anime-sync/internal/db"
 	"github.com/weeb-vip/anime-sync/internal/db/repositories/anime"
 	"github.com/weeb-vip/anime-sync/internal/db/repositories/anime_tag"
@@ -18,6 +19,10 @@ import (
 
 type Options struct {
 	NoErrorOnDelete bool
+	// TagsSource is config.TagsSourceGenres or config.TagsSourceMediaTag. Empty
+	// means genres, so a caller that predates the setting keeps today's
+	// behaviour.
+	TagsSource string
 }
 
 // The driver message type is a parameter because the processor never looks at
@@ -93,7 +98,7 @@ func (p *AnimeProcessorImpl[DM]) processPayload(ctx context.Context, data event.
 		}
 
 		// Handle tag associations
-		err = p.syncTags(ctx, newAnime.ID, payload.After.Genres)
+		err = p.syncAnimeTags(ctx, newAnime.ID, payload.After.Genres)
 		if err != nil {
 			log.Warn("Failed to sync tags", zap.Error(err))
 		}
@@ -231,7 +236,7 @@ func (p *AnimeProcessorImpl[DM]) processPayload(ctx context.Context, data event.
 		}
 
 		// Handle tag associations
-		err = p.syncTags(ctx, newAnime.ID, payload.After.Genres)
+		err = p.syncAnimeTags(ctx, newAnime.ID, payload.After.Genres)
 		if err != nil {
 			log.Warn("Failed to sync tags", zap.Error(err))
 		}
@@ -376,6 +381,23 @@ func (p *AnimeProcessorImpl[DM]) ParseToEntity(ctx context.Context, data Schema)
 	}
 
 	return &newAnime, nil
+}
+
+// syncAnimeTags keeps the anime's genres-derived tags in step, or -- once tags
+// come from media_tag -- removes the ones it wrote before.
+//
+// Either way it only ever touches links with NULL sources, the ones this path
+// writes. Links synced from media_tag carry their sources and are left alone,
+// which is what lets both writers share anime_tags while media_tag backfills.
+func (p *AnimeProcessorImpl[DM]) syncAnimeTags(ctx context.Context, animeID string, genres *string) error {
+	if p.Options.TagsSource == config.TagsSourceMediaTag {
+		// Every event, not once: it is cheap (an indexed delete that usually
+		// matches nothing) and it clears the leftovers anime by anime with no
+		// separate cleanup job to remember.
+		return p.AnimeTagRepository.DeleteGenreTagsForAnime(animeID)
+	}
+
+	return p.syncTags(ctx, animeID, genres)
 }
 
 func (p *AnimeProcessorImpl[DM]) syncTags(ctx context.Context, animeID string, genres *string) error {

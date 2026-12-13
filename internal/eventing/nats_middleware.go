@@ -1,6 +1,7 @@
 package eventing
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -89,6 +90,17 @@ func (f *NatsTransformMiddleware[M]) Process(ctx context.Context, data event.Eve
 		log.Error("Failed to decode base64 value", zap.Error(err))
 
 		return nil, err
+	}
+
+	// A Debezium tombstone: the empty message that follows a delete, keyed
+	// like it, so a compacted log can drop the key. There is nothing to
+	// unmarshal, and failing here would send it round the retry subject into
+	// the dead-letter one. Passed on with an empty payload instead; every
+	// processor treats neither before nor after as nothing to do.
+	if trimmed := bytes.TrimSpace(decodedBytes); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		log.Debug("Tombstone, passing on an empty payload")
+
+		return next(ctx, data)
 	}
 
 	var debeziumMessage struct {

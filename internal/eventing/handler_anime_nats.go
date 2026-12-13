@@ -59,8 +59,14 @@ func EventingAnimeNats() error {
 
 	database := db.NewDB(cfg.DBConfig)
 
+	if err := cfg.TagsConfig.Validate(); err != nil {
+		return err
+	}
+	log.Info("Anime tags source", zap.String("tags_source", cfg.TagsConfig.Source))
+
 	processorOptions := anime_processor.Options{
 		NoErrorOnDelete: true,
+		TagsSource:      cfg.TagsConfig.Source,
 	}
 
 	postgresProcessor := anime_processor.NewAnimeProcessor[*epNats.Message](processorOptions, database, natsProducer(ctx, producerDriver, cfg.NatsConfig.AlgoliaSubject), natsProducer(ctx, producerDriver, cfg.NatsConfig.ProducerSubject))

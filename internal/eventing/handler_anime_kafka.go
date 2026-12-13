@@ -49,8 +49,14 @@ func EventingAnimeKafka() error {
 
 	database := db.NewDB(cfg.DBConfig)
 
+	if err := cfg.TagsConfig.Validate(); err != nil {
+		return err
+	}
+	log.Info("Anime tags source", zap.String("tags_source", cfg.TagsConfig.Source))
+
 	posgresProcessorOptions := anime_processor.Options{
 		NoErrorOnDelete: true,
+		TagsSource:      cfg.TagsConfig.Source,
 	}
 
 	postgresProcessor := anime_processor.NewAnimeProcessor[*kafka.Message](posgresProcessorOptions, database, kafkaProducer(ctx, driver, cfg.KafkaConfig.AlgoliaTopic), kafkaProducer(ctx, driver, cfg.KafkaConfig.ProducerTopic))

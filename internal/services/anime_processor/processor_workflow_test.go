@@ -33,7 +33,7 @@ func TestRealProcessorWorkflowWithMocks(t *testing.T) {
 		User:     "weeb",
 		Password: "mysecretpassword",
 		DataBase: "weeb",
-		SSLMode:  "false",
+		SSLMode:  "disable",
 	}
 
 	database := db.NewDB(*cfg)
@@ -347,7 +347,7 @@ func TestSyncTagsWithJSONGenres(t *testing.T) {
 		User:     "weeb",
 		Password: "mysecretpassword",
 		DataBase: "weeb",
-		SSLMode:  "false",
+		SSLMode:  "disable",
 	}
 
 	database := db.NewDB(*cfg)
